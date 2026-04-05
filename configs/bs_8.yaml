@@ -1,0 +1,77 @@
+data:
+  s2s_dir: "/data5/wja_sq/downscaling/flow_matching/s2s_data/nc"              # directory of ECMWF S2S .nc files
+  ccmp_dir: "/data5/wja_sq/downscaling/flow_matching/ccmp_data"            # directory of CCMP .nc files
+  stats_path: "/data5/wja_sq/downscaling/flow_matching/data/stats.json"    # normalization statistics (computed once)
+  s2s_variables: ["u10", "v10"]     # variable names in S2S files
+  ccmp_variables: ["uwnd", "vwnd"]  # variable names in CCMP files
+  lr_resolution: 1.5                # degrees, S2S
+  hr_resolution: 0.25               # degrees, CCMP
+  scale_factor: 6                   # lr_resolution / hr_resolution
+  hr_lat_size: 628                  # actual CCMP lat points (78.375S–78.375N, polar NaN rows removed)
+  hr_lon_size: 1440                 # actual CCMP lon points (0–359.75)
+  patch_size: [128, 256]            # HR patch size [lat, lon]
+  lead_range: [8, 20]               # S2S lead time range to use (days, inclusive)
+  lat_weighted_sampling: true       # sample patches proportional to cos(lat)
+  train_years: [2015, 2022]         # inclusive
+  val_years: [2023,2023]
+  test_years: [2024,2024]
+  num_workers: 8
+  prefetch_factor: 2
+
+model:
+  in_channels: 4                    # 2 noise + 2 LR upsampled
+  out_channels: 2                   # U, V velocity
+  block_out_channels: [128, 256, 512, 512]
+  down_block_types:
+    - "DownBlock2D"
+    - "DownBlock2D"
+    - "DownBlock2D"
+    - "AttnDownBlock2D"
+  up_block_types:
+    - "AttnUpBlock2D"
+    - "UpBlock2D"
+    - "UpBlock2D"
+    - "UpBlock2D"
+  layers_per_block: 2
+  norm_num_groups: 32
+  attention_head_dim: 8
+
+flow:
+  sigma: 0.0                        # OT-CFM: sigma=0 is straight paths
+  p_uncond: 0.15                    # CFG dropout probability during training
+  guidance_scale: 1.5               # w in CFG formula at inference
+  ode_solver: "dopri5"              # torchdiffeq solver
+  ode_steps: 50                     # number of function evaluations
+  ode_rtol: 1.0e-4
+  ode_atol: 1.0e-4
+
+training:
+  seed: 42
+  max_epochs: 300           # increased from 50: dataset __len__ no longer has ×25 multiplier
+  batch_size: 8
+  learning_rate: 1.0e-4
+  weight_decay: 1.0e-4
+  grad_clip: 1.0
+  precision: "bf16-mixed"
+  log_every_n_steps: 50
+  val_check_interval: 1.0           # validate every epoch
+  num_sanity_val_steps: 2
+  accumulate_grad_batches: 1
+
+optimizer:
+  name: "adamw"
+  betas: [0.9, 0.999]
+  eps: 1.0e-8
+
+scheduler:
+  name: "cosine"
+  eta_min: 1.0e-6
+
+logging:
+  project: "climate_downscaling"
+  run_name: "fm_bs8"
+  save_dir: "./logs"
+  checkpoint_dir: "./checkpoints/bs_8"
+  save_top_k: 3
+  monitor: "val/rmse_u"
+  mode: "min"
